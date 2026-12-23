@@ -49,7 +49,9 @@ class MessageService:
                 )
             if filters:
                 params["$filter"] = " and ".join(filters)
-            path = f"/me/mailFolders/{quote_segment(folder.folder_id)}/messages"
+            path = self.graph.path(
+                f"/mailFolders/{quote_segment(folder.folder_id)}/messages"
+            )
             payload = self.graph.get(path, params=params)
         values = payload.get("value")
         if not isinstance(values, list):
@@ -62,7 +64,7 @@ class MessageService:
         return {
             "emails": messages,
             "count": len(messages),
-            "next_link": next_link_from(payload, self.settings),
+            "next_link": next_link_from(payload, self.settings, self.graph.prefix),
         }
 
     def get_raw(
@@ -71,7 +73,7 @@ class MessageService:
         *,
         select: str = MESSAGE_DETAIL_SELECT,
     ) -> dict[str, Any]:
-        path = f"/me/messages/{quote_segment(message_id)}"
+        path = self.graph.path(f"/messages/{quote_segment(message_id)}")
         return self.graph.get(path, params={"$select": select})
 
     def get_email(self, message_id: str) -> dict[str, Any]:
@@ -82,7 +84,9 @@ class MessageService:
         return message_detail(value, self.settings, attachments=attachments)
 
     def attachments_metadata(self, message_id: str) -> list[dict[str, Any]]:
-        path = f"/me/messages/{quote_segment(message_id)}/attachments"
+        path = self.graph.path(
+            f"/messages/{quote_segment(message_id)}/attachments"
+        )
         results: list[dict[str, Any]] = []
         current: str | None = path
         first = True
@@ -114,5 +118,5 @@ class MessageService:
                         "attachment_type": odata_type.rsplit(".", 1)[-1] or None,
                     }
                 )
-            current = next_link_from(payload, self.settings)
+            current = next_link_from(payload, self.settings, self.graph.prefix)
         return results

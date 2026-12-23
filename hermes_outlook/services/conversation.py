@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..config import Settings
+from ..errors import InvalidArgumentError
 from ..graph import GraphClient
 from ..models import ConversationInput
 from .base import (
@@ -20,24 +21,48 @@ class ConversationService:
         self.graph = graph
         self.settings = settings
 
+    def _fetch_conversation(
+        self, request: ConversationInput, limit: int, select: str
+    ) -> dict[str, Any]:
+        values: list[dict[str, Any]] = []
+        current: str | None = self.graph.path("/messages")
+        first = True
+        pages = 0
+        while current and len(values) < limit and pages < 5:
+            payload = self.graph.get(
+                current,
+                params=(
+                    {
+                        "$top": self.settings.max_page_size,
+                        "$select": select,
+                    }
+                    if first
+                    else None
+                ),
+            )
+            first = False
+            pages += 1
+            for value in payload.get("value", []):
+                if (
+                    isinstance(value, dict)
+                    and value.get("conversationId") == request.conversation_id
+                    and len(values) < limit
+                ):
+                    values.append(value)
+            current = next_link_from(payload, self.settings, self.graph.prefix)
+        return {"value": values}
+
     def get_conversation(self, request: ConversationInput) -> dict[str, Any]:
         if request.next_link:
             payload = self.graph.get(request.next_link)
         else:
             limit = min(request.limit, self.settings.max_page_size)
-            payload = self.graph.get(
-                "/me/messages",
-                params={
-                    "$top": limit,
-                    "$select": MESSAGE_DETAIL_SELECT
-                    if request.include_body
-                    else MESSAGE_SUMMARY_SELECT,
-                    "$filter": (
-                        f"conversationId eq '{odata_quote(request.conversation_id)}'"
-                    ),
-                    "$orderby": "receivedDateTime asc",
-                },
+            select = (
+                MESSAGE_DETAIL_SELECT
+                if request.include_body
+                else MESSAGE_SUMMARY_SELECT
             )
+            payload = self._fetch_conversation(request, limit, select)
         values = payload.get("value")
         if not isinstance(values, list):
             values = []
@@ -58,5 +83,5 @@ class ConversationService:
             "conversation_id": request.conversation_id,
             "emails": emails,
             "count": len(emails),
-            "next_link": next_link_from(payload, self.settings),
+            "next_link": next_link_from(payload, self.settings, self.graph.prefix),
         }

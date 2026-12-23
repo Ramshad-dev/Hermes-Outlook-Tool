@@ -45,7 +45,7 @@ class DraftService:
         }
         if request.categories:
             payload["categories"] = request.categories
-        created = self.graph.post("/me/messages", json=payload)
+        created = self.graph.post(self.graph.path("/messages"), json=payload)
         if not created.get("id"):
             raise GraphResponseError("Microsoft Graph did not return a draft id")
         return {
@@ -95,7 +95,8 @@ class DraftService:
                 "Provide at least one non-empty draft field to update."
             )
         updated = self.graph.patch(
-            f"/me/messages/{quote_segment(request.message_id)}", json=patch
+            self.graph.path(f"/messages/{quote_segment(request.message_id)}"),
+            json=patch,
         )
         return {
             "updated_fields": sorted(patch),

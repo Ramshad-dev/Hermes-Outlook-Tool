@@ -35,6 +35,27 @@ def test_foreign_next_link_is_rejected(settings: Settings) -> None:
         validate_next_link("https://graph.microsoft.com/v1.0/users", settings)
 
 
+def test_next_link_rejects_path_traversal(settings: Settings) -> None:
+    with pytest.raises(InvalidArgumentError):
+        validate_next_link(
+            "https://graph.microsoft.com/v1.0/me/../users/other/messages",
+            settings,
+        )
+    with pytest.raises(InvalidArgumentError):
+        validate_next_link(
+            "https://graph.microsoft.com/v1.0/me/%2e%2e/users/other/messages",
+            settings,
+        )
+
+
+def test_next_link_accepts_encoded_mailbox(settings: Settings) -> None:
+    link = "https://graph.microsoft.com/v1.0/users/shared@contoso.com/messages?$top=10"
+    assert (
+        validate_next_link(link, settings, prefix="/users/shared%40contoso.com")
+        == link
+    )
+
+
 def test_graph_retries_throttling(settings: Settings, client_factory: Any) -> None:
     calls: list[httpx.Request] = []
 
@@ -155,3 +176,18 @@ def test_logout_removes_cache(settings: Settings, tmp_path: Path) -> None:
     result = auth.logout()
     assert result["removed_accounts"] == 1
     assert not cache_path.exists()
+
+
+def test_directory_next_link_must_stay_in_collection(settings: Settings) -> None:
+    link = "https://graph.microsoft.com/v1.0/users?$skiptoken=abc"
+    assert (
+        validate_next_link(link, settings, prefix="/users", allow_subpaths=False)
+        == link
+    )
+    with pytest.raises(InvalidArgumentError):
+        validate_next_link(
+            "https://graph.microsoft.com/v1.0/users/other@contoso.com/messages",
+            settings,
+            prefix="/users",
+            allow_subpaths=False,
+        )

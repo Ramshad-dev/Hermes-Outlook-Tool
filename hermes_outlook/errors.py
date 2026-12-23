@@ -58,5 +58,9 @@ class TokenCacheError(OutlookError):
     code = "TOKEN_CACHE_ERROR"
 
 
+class CertificateError(OutlookError):
+    code = "CERTIFICATE_ERROR"
+
+
 class NotADraftError(OutlookError):
     code = "NOT_A_DRAFT"

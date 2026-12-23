@@ -78,13 +78,13 @@ class FolderService:
                 for value in values:
                     if isinstance(value, dict) and len(results) < limit:
                         results.append(value)
-            current = next_link_from(payload, self.settings)
+            current = next_link_from(payload, self.settings, self.graph.prefix)
         return results
 
     def _load_all(self) -> list[dict[str, Any]]:
         if self._all_folders is not None:
             return self._all_folders
-        top_level = self._fetch_collection("/me/mailFolders")
+        top_level = self._fetch_collection(self.graph.path("/mailFolders"))
         all_folders = list(top_level)
         seen = {
             value.get("id")
@@ -101,7 +101,9 @@ class FolderService:
             if depth > _MAX_DEPTH:
                 continue
             children = self._fetch_collection(
-                f"/me/mailFolders/{quote_segment(str(parent_id))}/childFolders",
+                self.graph.path(
+                    f"/mailFolders/{quote_segment(str(parent_id))}/childFolders"
+                ),
                 limit=_MAX_FOLDERS - len(all_folders),
             )
             for child in children:
@@ -119,7 +121,7 @@ class FolderService:
         if include_children:
             folders = self._load_all()
         else:
-            folders = self._fetch_collection("/me/mailFolders")
+            folders = self._fetch_collection(self.graph.path("/mailFolders"))
         children: dict[str | None, list[dict[str, Any]]] = defaultdict(list)
         ids = {
             folder.get("id")
@@ -187,9 +189,11 @@ class FolderService:
         payload = {"displayName": display_name}
         if parent_folder:
             parent = self.resolve(parent_folder)
-            path = f"/me/mailFolders/{quote_segment(parent.folder_id)}/childFolders"
+            path = self.graph.path(
+                f"/mailFolders/{quote_segment(parent.folder_id)}/childFolders"
+            )
         else:
-            path = "/me/mailFolders"
+            path = self.graph.path("/mailFolders")
         created = self.graph.post(path, json=payload)
         self._all_folders = None
         return folder_summary(created)

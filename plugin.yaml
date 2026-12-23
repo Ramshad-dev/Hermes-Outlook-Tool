@@ -1,7 +1,7 @@
 manifest_version: 2
 name: outlook
-version: 0.1.0
-description: "Read, search, draft, and organize Outlook mail through Microsoft Graph. Never sends mail."
+version: 0.3.0
+description: "Read, search, draft, and organize Outlook mail through Microsoft Graph. Supports delegated sign-in, opt-in certificate-based app access scoped to an allowlist, and optional tenant user directory discovery. Never sends or deletes mail."
 author: "Vajra"
 kind: standalone
 license: "MIT"
@@ -19,20 +19,67 @@ provides_tools:
   - outlook_archive_email
   - outlook_update_email
   - outlook_create_folder
+  - outlook_search_new_emails
+  - outlook_list_users
+  - outlook_get_user
+  - outlook_list_user_emails
+  - outlook_list_user_drafts
+  - outlook_list_user_folders
 optional_env:
   - name: GRAPH_CLIENT_ID
-    description: "Microsoft Entra application (client) ID for delegated Microsoft Graph access."
-    required: true
+    description: "Microsoft Entra application (client) ID for delegated Microsoft Graph access. Required for delegated mode."
+    required: false
   - name: GRAPH_TENANT_ID
-    description: "Entra tenant ID, domain, common, organizations, or consumers. Defaults to organizations."
+    description: "Entra tenant ID or domain. Defaults to organizations. App mode requires a specific workforce tenant."
     required: false
   - name: GRAPH_REDIRECT_URI
     description: "Public-client redirect URI. Defaults to http://localhost:8400."
     required: false
+  - name: GRAPH_AUTH_MODE
+    description: "Authentication mode: delegated (default), app, or auto."
+    required: false
   - name: OUTLOOK_TOKEN_CACHE
-    description: "Optional path for the DPAPI-encrypted MSAL token cache."
+    description: "Optional path for the DPAPI-encrypted MSAL delegated token cache."
+    required: false
+  - name: OUTLOOK_MAILBOX_USER
+    description: "Optional UPN that pins delegated sign-in to one mailbox."
+    required: false
+  - name: OUTLOOK_ENABLE_APP_MODE
+    description: "Must be true to allow certificate-based application access. Defaults to false."
+    required: false
+  - name: OUTLOOK_ENABLE_USER_DIRECTORY
+    description: "Must be true to allow tenant user directory listing. Requires app mode, a certificate, and User.ReadBasic.All or User.Read.All application permission."
+    required: false
+  - name: GRAPH_APP_CLIENT_ID
+    description: "Optional app-only Entra client ID. Defaults to GRAPH_CLIENT_ID."
+    required: false
+  - name: GRAPH_CERT_PATHS
+    description: "Comma-separated PFX/P12 or combined PEM certificate paths. First usable certificate is used."
+    required: false
+  - name: GRAPH_CERT_THUMBPRINTS
+    description: "Optional comma-separated SHA-1 thumbprints, in the same order as GRAPH_CERT_PATHS."
+    required: false
+  - name: GRAPH_CERT_PASSPHRASE
+    description: "Certificate passphrase. Prefer GRAPH_CERT_PASSPHRASE_FILE."
+    required: false
+    password: true
+  - name: GRAPH_CERT_PASSPHRASE_FILE
+    description: "Path to a file containing the certificate passphrase."
+    required: false
+  - name: OUTLOOK_ALLOW_ALL_MAILBOXES
+    description: "Dangerous escape hatch. Must stay false when Exchange Online RBAC scoping is required."
+    required: false
+  - name: OUTLOOK_MAILBOX_ALLOWLIST
+    description: "Comma-separated mailbox UPNs or object ids allowed in app mode."
+    required: false
+  - name: OUTLOOK_DEFAULT_MAILBOX
+    description: "Mailbox used by app mode when a tool call omits mailbox."
+    required: false
+  - name: OUTLOOK_STATE_DB
+    description: "SQLite path for new-email watermarks. Defaults to $HERMES_HOME/outlook/state.db."
     required: false
 python_dependencies:
+  - "cryptography>=42,<47"
   - "httpx>=0.27,<1"
   - "msal>=1.31,<2"
   - "msal-extensions>=1.2,<2"

@@ -40,9 +40,11 @@ class SearchService:
             }
             if request.folder:
                 folder = self.folders.resolve(request.folder)
-                path = f"/me/mailFolders/{quote_segment(folder.folder_id)}/messages"
+                path = self.graph.path(
+                    f"/mailFolders/{quote_segment(folder.folder_id)}/messages"
+                )
             else:
-                path = "/me/messages"
+                path = self.graph.path("/messages")
             payload = self.graph.get(path, params=params)
         values = payload.get("value")
         if not isinstance(values, list):
@@ -55,5 +57,5 @@ class SearchService:
         return {
             "emails": emails,
             "count": len(emails),
-            "next_link": next_link_from(payload, self.settings),
+            "next_link": next_link_from(payload, self.settings, self.graph.prefix),
         }

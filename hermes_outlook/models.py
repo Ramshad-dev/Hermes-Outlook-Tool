@@ -6,6 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .errors import InvalidArgumentError
+from .mailbox import normalize_mailbox
+
 
 def _normalize_address(value: str) -> str:
     value = value.strip()
@@ -33,6 +36,13 @@ def _normalize_datetime(value: datetime | None) -> datetime | None:
 
 class InputModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    mailbox: str | None = Field(default=None, max_length=320)
+
+    @field_validator("mailbox")
+    @classmethod
+    def _validate_mailbox(cls, value: str | None) -> str | None:
+        return normalize_mailbox(value)
 
 
 class PaginatedInput(InputModel):
@@ -83,6 +93,70 @@ class SearchEmailsInput(DateRangeInput):
     def _validate_search(self) -> SearchEmailsInput:
         if not any((self.query, self.sender, self.subject)):
             raise ValueError("provide at least one of query, sender, or subject")
+        return self
+
+
+class NewEmailsInput(InputModel):
+    mailboxes: list[str] = Field(default_factory=list, max_length=100)
+    folders: list[str] = Field(default_factory=lambda: ["inbox"], min_length=1, max_length=20)
+    since: datetime | None = None
+    lookback_minutes: int = Field(default=60, ge=1, le=10080)
+    limit_per_mailbox: int = Field(default=50, ge=1, le=200)
+    max_total: int = Field(default=500, ge=1, le=1000)
+    include_body: bool = False
+    advance_watermark: bool = True
+    state_key: str = Field(
+        default="default",
+        min_length=1,
+        max_length=100,
+        pattern=r"^[A-Za-z0-9._-]+$",
+    )
+
+    @field_validator("mailboxes")
+    @classmethod
+    def _validate_mailboxes(cls, values: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            mailbox = normalize_mailbox(value)
+            if mailbox is None:
+                continue
+            key = mailbox.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(mailbox)
+        return result
+
+    @field_validator("folders")
+    @classmethod
+    def _validate_folders(cls, values: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            folder = value.strip()
+            if not folder:
+                continue
+            if len(folder) > 255:
+                raise ValueError("folder names must be 255 characters or fewer")
+            key = folder.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(folder)
+        if not result:
+            raise ValueError("folders must contain at least one folder")
+        return result
+
+    @field_validator("since")
+    @classmethod
+    def _validate_since(cls, value: datetime | None) -> datetime | None:
+        return _normalize_datetime(value)
+
+    @model_validator(mode="after")
+    def _validate_mailbox_choice(self) -> NewEmailsInput:
+        if self.mailbox and self.mailboxes:
+            raise ValueError("provide mailbox or mailboxes, not both")
         return self
 
 
@@ -165,7 +239,7 @@ class UpdateDraftInput(InputModel):
     def _validate_update(self) -> UpdateDraftInput:
         if self.body_text is not None and self.body_html is not None:
             raise ValueError("provide body_text or body_html, not both")
-        if not self.model_fields_set - {"message_id"}:
+        if not self.model_fields_set - {"message_id", "mailbox"}:
             raise ValueError("provide at least one draft field to update")
         return self
 
@@ -202,7 +276,7 @@ class UpdateEmailInput(InputModel):
 
     @model_validator(mode="after")
     def _validate_update(self) -> UpdateEmailInput:
-        if not self.model_fields_set - {"message_id"}:
+        if not self.model_fields_set - {"message_id", "mailbox"}:
             raise ValueError("provide is_read, flag_status, or categories")
         return self
 
@@ -220,3 +294,89 @@ class CreateFolderInput(InputModel):
         if value in {".", ".."}:
             raise ValueError("invalid folder name")
         return value
+
+
+class DirectoryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    limit: int = Field(default=20, ge=1, le=100)
+    next_link: str | None = Field(default=None, max_length=4096)
+
+
+class ListUsersInput(DirectoryInput):
+    query: str | None = Field(default=None, max_length=320)
+
+    @field_validator("query")
+    @classmethod
+    def _blank_to_none(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+class GetUserInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    user_id: str = Field(min_length=1, max_length=320)
+
+    @field_validator("user_id")
+    @classmethod
+    def _validate_user_id(cls, value: str) -> str:
+        try:
+            user_id = normalize_mailbox(value)
+        except InvalidArgumentError as exc:
+            raise ValueError(exc.message) from exc
+        if user_id is None:
+            raise ValueError("user_id must not be empty")
+        return user_id
+
+
+class UserMailboxInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    mailbox: str = Field(min_length=1, max_length=320)
+
+    @field_validator("mailbox")
+    @classmethod
+    def _validate_user_mailbox(cls, value: str) -> str:
+        try:
+            mailbox = normalize_mailbox(value)
+        except InvalidArgumentError as exc:
+            raise ValueError(exc.message) from exc
+        if mailbox is None:
+            raise ValueError("mailbox must not be empty")
+        return mailbox
+
+
+class ListUserEmailsInput(UserMailboxInput):
+    folder: str = Field(default="inbox", min_length=1, max_length=255)
+    limit: int = Field(default=20, ge=1, le=100)
+    next_link: str | None = Field(default=None, max_length=4096)
+    unread_only: bool = False
+    received_after: datetime | None = None
+    received_before: datetime | None = None
+
+    @field_validator("received_after", "received_before")
+    @classmethod
+    def _validate_datetime(cls, value: datetime | None) -> datetime | None:
+        return _normalize_datetime(value)
+
+    @model_validator(mode="after")
+    def _validate_range(self) -> ListUserEmailsInput:
+        if (
+            self.received_after
+            and self.received_before
+            and self.received_after > self.received_before
+        ):
+            raise ValueError("received_after must not be later than received_before")
+        return self
+
+
+class ListUserDraftsInput(UserMailboxInput):
+    limit: int = Field(default=20, ge=1, le=100)
+    next_link: str | None = Field(default=None, max_length=4096)
+
+
+class ListUserFoldersInput(UserMailboxInput):
+    include_children: bool = True

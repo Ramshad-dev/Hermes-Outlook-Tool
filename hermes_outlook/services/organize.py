@@ -27,7 +27,7 @@ class OrganizeService:
     def _move(self, message_id: str, destination: str, action: str) -> dict[str, Any]:
         folder = self.folders.resolve(destination)
         result = self.graph.post(
-            f"/me/messages/{quote_segment(message_id)}/{action}",
+            self.graph.path(f"/messages/{quote_segment(message_id)}/{action}"),
             json={"destinationId": folder.folder_id},
         )
         return {
@@ -64,7 +64,8 @@ class OrganizeService:
                 "Provide is_read, flag_status, or categories to update."
             )
         updated = self.graph.patch(
-            f"/me/messages/{quote_segment(request.message_id)}", json=patch
+            self.graph.path(f"/messages/{quote_segment(request.message_id)}"),
+            json=patch,
         )
         return {
             "updated_fields": sorted(patch),

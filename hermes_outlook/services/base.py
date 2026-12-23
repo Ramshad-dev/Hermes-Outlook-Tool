@@ -51,12 +51,16 @@ def address_list(value: Any) -> list[dict[str, str | None]]:
     return result
 
 
-def next_link_from(payload: dict[str, Any], settings: Settings) -> str | None:
+def next_link_from(
+    payload: dict[str, Any],
+    settings: Settings,
+    prefix: str = "/me",
+) -> str | None:
     value = payload.get("@odata.nextLink")
     if not isinstance(value, str) or not value:
         return None
     try:
-        return validate_next_link(value, settings)
+        return validate_next_link(value, settings, prefix)
     except InvalidArgumentError:
         return None
 

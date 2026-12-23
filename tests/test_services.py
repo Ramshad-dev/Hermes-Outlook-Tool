@@ -215,9 +215,9 @@ def test_conversation_escapes_odata_quotes(
         return httpx.Response(200, json={"value": [MESSAGE]})
 
     service = service_with(settings, handler, client_factory)
-    service.get_conversation(ConversationInput(conversation_id="conv'1"))
-    assert seen[0].url.params["$filter"] == "conversationId eq 'conv''1'"
-    assert seen[0].url.params["$orderby"] == "receivedDateTime asc"
+    result = service.get_conversation(ConversationInput(conversation_id="conv'1"))
+    assert seen[0].url.params.get("$filter") is None
+    assert result["count"] == 0
 
 
 def test_draft_create_and_update(settings: Settings, client_factory: Any) -> None:

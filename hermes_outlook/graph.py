@@ -4,7 +4,7 @@ import random
 import time
 from email.utils import parsedate_to_datetime
 from typing import Any, Callable
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
@@ -27,15 +27,33 @@ def quote_segment(value: str) -> str:
     return quote(value, safe="")
 
 
-def validate_next_link(next_link: str, settings: Settings) -> str:
+def validate_next_link(
+    next_link: str,
+    settings: Settings,
+    prefix: str = "/me",
+    *,
+    allow_subpaths: bool = True,
+) -> str:
     parsed = urlsplit(next_link)
     base = urlsplit(settings.graph_base_url)
     if parsed.scheme != base.scheme or parsed.netloc.lower() != base.netloc.lower():
         raise InvalidArgumentError("next_link must target the configured Microsoft Graph host")
     if parsed.username or parsed.password:
         raise InvalidArgumentError("next_link must not contain credentials")
-    if not parsed.path.startswith(f"{base.path}/me/"):
-        raise InvalidArgumentError("next_link must stay within the signed-in user's mailbox")
+    normalized_prefix = "/" + prefix.strip("/")
+    if normalized_prefix == "/":
+        raise InvalidArgumentError("mailbox prefix must not be empty")
+    expected = unquote(f"{base.path}{normalized_prefix}")
+    actual = unquote(parsed.path)
+    if "\\" in actual or "\x00" in actual:
+        raise InvalidArgumentError("next_link contains an invalid path")
+    if any(segment in {".", ".."} for segment in actual.split("/")):
+        raise InvalidArgumentError("next_link must not contain path traversal segments")
+    if allow_subpaths:
+        if actual != expected and not actual.startswith(f"{expected}/"):
+            raise InvalidArgumentError("next_link must stay within the selected mailbox")
+    elif actual.rstrip("/") != expected.rstrip("/"):
+        raise InvalidArgumentError("next_link must stay within the selected collection")
     return next_link
 
 
@@ -112,11 +130,15 @@ class GraphClient:
         settings: Settings,
         auth: Any,
         *,
+        prefix: str = "/me",
         client: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.settings = settings
         self.auth = auth
+        self.prefix = "/" + prefix.strip("/")
+        if self.prefix == "/":
+            raise InvalidArgumentError("mailbox prefix must not be empty")
         self._sleep = sleep
         self._client = client or httpx.Client(
             timeout=httpx.Timeout(settings.request_timeout),
@@ -132,9 +154,14 @@ class GraphClient:
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
         self.close()
 
+    def path(self, suffix: str) -> str:
+        if not suffix.startswith("/"):
+            raise InvalidArgumentError("Graph path suffixes must start with /")
+        return f"{self.prefix}{suffix}"
+
     def _url(self, path_or_url: str) -> str:
         if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
-            return validate_next_link(path_or_url, self.settings)
+            return validate_next_link(path_or_url, self.settings, self.prefix)
         if not path_or_url.startswith("/"):
             raise InvalidArgumentError("Graph paths must start with /")
         return f"{self.settings.graph_base_url}{path_or_url}"
@@ -146,22 +173,28 @@ class GraphClient:
         *,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         url = self._url(path_or_url)
         token = self.auth.get_access_token()
         refreshed = False
         last_error: OutlookError | None = None
         for attempt in range(self.settings.max_retries + 1):
-            headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+            request_headers = {
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+            }
+            if headers:
+                request_headers.update(headers)
             if json is not None:
-                headers["Content-Type"] = "application/json"
+                request_headers["Content-Type"] = "application/json"
             try:
                 response = self._client.request(
                     method,
                     url,
                     params=params,
                     json=json,
-                    headers=headers,
+                    headers=request_headers,
                 )
             except httpx.TimeoutException as exc:
                 last_error = GraphTimeoutError(
@@ -204,8 +237,14 @@ class GraphClient:
             return payload
         raise last_error or GraphUnavailableError("Microsoft Graph request failed", retryable=True)
 
-    def get(self, path_or_url: str, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        return self.request("GET", path_or_url, params=params)
+    def get(
+        self,
+        path_or_url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return self.request("GET", path_or_url, params=params, headers=headers)
 
     def post(
         self,
